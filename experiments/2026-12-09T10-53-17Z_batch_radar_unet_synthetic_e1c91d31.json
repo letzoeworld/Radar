@@ -1,0 +1,60 @@
+{
+  "experiment_id": "e1c91d31-e883-42e7-98b2-6ed607554e1a",
+  "mode": "checkpoint",
+  "checkpoint_filename": "radar_unet_synthetic.pt",
+  "source_label": "carrada_layout_sample.zip / 2019-09-16-12-52-12",
+  "threshold": 0.5,
+  "mean_iou": 0.6351,
+  "mean_f1": 0.7769,
+  "frames_evaluated": 4,
+  "kind": "batch",
+  "dataset_id": "7c0bb87f-3191-4ffe-992c-c51755ca7e2e",
+  "latency_ms": 2826.0,
+  "sequences": [
+    {
+      "name": "2019-09-16-12-52-12",
+      "evaluated_frames": 4,
+      "total_frames": 4,
+      "mean_iou": 0.6351,
+      "mean_f1": 0.7769,
+      "frames": [
+        {
+          "frame": "000100",
+          "has_truth": true,
+          "iou": 0.6364,
+          "f1_score": 0.7778,
+          "precision": 1.0,
+          "recall": 0.6364,
+          "components": 2
+        },
+        {
+          "frame": "000110",
+          "has_truth": true,
+          "iou": 0.6364,
+          "f1_score": 0.7778,
+          "precision": 1.0,
+          "recall": 0.6364,
+          "components": 1
+        },
+        {
+          "frame": "000120",
+          "has_truth": true,
+          "iou": 0.6313,
+          "f1_score": 0.774,
+          "precision": 1.0,
+          "recall": 0.6313,
+          "components": 2
+        },
+        {
+          "frame": "000130",
+          "has_truth": true,
+          "iou": 0.6364,
+          "f1_score": 0.7778,
+          "precision": 1.0,
+          "recall": 0.6364,
+          "components": 1
+        }
+      ]
+    }
+  ]
+}
