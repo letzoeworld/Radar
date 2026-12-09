@@ -1,0 +1,184 @@
+{
+  "project_title": "RADAR-UNET: FMCW Automotive Radar Vehicle Detection Platform",
+  "project_overview": "A full-stack interactive engineering and research dashboard implementing FMCW Automotive Radar Semantic Segmentation on the CARRADA dataset format. Features raw Range-Angle radar tensor generation, U-Net segmentation inference, binary cross-entropy + Dice loss evaluation, connected components vehicle localization (bounding boxes, range/azimuth estimation), and integrated academic documentation.",
+  "theme": {
+    "mode": "dark",
+    "theme_name": "Obsidian Radar Laboratory (Dark Technical)",
+    "description": "High-contrast tactical automotive radar suite with deep void obsidian (#090D14), stealth slate (#111827), luminous cyan (#00F0FF) radar beam indicators, amber warning tracking (#F59E0B), and emerald signal clarity (#10B981)."
+  },
+  "colors": {
+    "background": "#070B11",
+    "surface": "#0D131F",
+    "surface_elevated": "#131C2D",
+    "surface_border": "#1E293B",
+    "surface_border_glow": "rgba(0, 240, 255, 0.25)",
+    "text_primary": "#F1F5F9",
+    "text_secondary": "#94A3B8",
+    "text_muted": "#64748B",
+    "radar_cyan": "#00F0FF",
+    "radar_cyan_glow": "rgba(0, 240, 255, 0.15)",
+    "detection_emerald": "#10B981",
+    "detection_emerald_glow": "rgba(16, 185, 129, 0.2)",
+    "target_amber": "#F59E0B",
+    "groundtruth_violet": "#818CF8",
+    "noise_slate": "#334155",
+    "colormap_gradient": ["#050811", "#0B2238", "#0369A1", "#0284C7", "#00F0FF", "#FDE047"]
+  },
+  "typography": {
+    "heading_font": "Outfit, var(--font-heading), sans-serif",
+    "body_font": "Geist Variable, sans-serif",
+    "mono_font": "JetBrains Mono Variable, monospace",
+    "scale": {
+      "hero_title": "text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight",
+      "section_title": "text-xl sm:text-2xl font-bold tracking-tight",
+      "card_title": "text-base sm:text-lg font-semibold tracking-normal",
+      "metric_value": "text-2xl sm:text-3xl font-mono font-bold tracking-tight",
+      "body_text": "text-sm sm:text-base leading-relaxed text-slate-300",
+      "code_badge": "text-xs font-mono uppercase tracking-widest text-cyan-400"
+    }
+  },
+  "layout_architecture": {
+    "screen_type": "One Focused Master Tactical Radar-Lab Dashboard with Tabbed Modalities",
+    "header": {
+      "type": "Fixed Glassmorphic Command Nav",
+      "classes": "fixed top-0 left-0 right-0 z-50 backdrop-blur-xl bg-[#070b11]/85 border-b border-cyan-500/20 px-4 sm:px-8 py-3.5 flex items-center justify-between",
+      "elements": [
+        "Brand identity with pulse indicator ('RADAR-UNET v1.0.4' + FMCW CARRADA Beam Status: ACTIVE)",
+        "Sample Scene Selector dropdown (Highway Cruiser, Urban Intersection, Clutter Rainstorm, Ghost Pedestrian & Car, Multi-Vehicle Convoy)",
+        "Quick Action Run Inference Button + Noise Level Slider (0-100%)",
+        "View Switcher tabs: [Interactive Radar Lab, Model & Architecture, Performance Metrics, Colab & Documentation]"
+      ]
+    },
+    "body_padding": "pt-20 pb-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto space-y-8",
+    "grid_structure": {
+      "kpi_bar": "grid grid-cols-2 md:grid-cols-4 gap-4",
+      "radar_dual_canvas": "grid grid-cols-1 lg:grid-cols-12 gap-6",
+      "canvas_primary_span": "lg:col-span-8",
+      "telemetry_sidebar_span": "lg:col-span-4",
+      "analysis_tabs": "w-full space-y-6"
+    }
+  },
+  "key_components": {
+    "RadarTelemetryHeader": {
+      "file": "src/components/RadarTelemetryHeader.jsx",
+      "purpose": "Sensor hardware specs banner (77 GHz FMCW, 256 Range Bins x 64 Azimuth Angles, 0.2m Range Res, 1.2° Azimuth Res, CARRADA Benchmark).",
+      "data_testids": ["telemetry-header", "radar-frequency-badge", "dataset-tag"]
+    },
+    "SceneController": {
+      "file": "src/components/SceneController.jsx",
+      "purpose": "Select from 5 realistic CARRADA FMCW scenarios or trigger custom target generation with synthetic noise injection and Doppler filtering.",
+      "data_testids": ["scene-selector-dropdown", "noise-slider", "cfar-threshold-input", "trigger-inference-btn", "reset-radar-btn"]
+    },
+    "DualRadarCanvas": {
+      "file": "src/components/DualRadarCanvas.jsx",
+      "purpose": "High-fidelity HTML5 Canvas rendering of the Range-Angle spectrum (256x64) with interactive hover probe (displaying range [m], angle [deg], power [dB]) alongside predicted semantic segmentation mask with U-Net confidence overlay and Ground Truth toggles.",
+      "visual_enhancers": "Cyan sweep line animation, polar-to-cartesian projection toggle, vehicle bounding boxes overlay with centroid range and velocity estimation.",
+      "data_testids": ["raw-range-angle-canvas", "segmentation-mask-canvas", "polar-toggle-btn", "bbox-toggle-btn", "cursor-inspector-panel"]
+    },
+    "DetectionMetricsSummary": {
+      "file": "src/components/DetectionMetricsSummary.jsx",
+      "purpose": "Displays real-time segmentation metrics: IoU (Intersection over Union), F1-Score, Precision, Recall, Dice Loss, and Inference Latency (ms).",
+      "data_testids": ["metric-iou-card", "metric-f1-card", "metric-precision-card", "metric-recall-card", "metric-loss-card", "metric-latency-card"]
+    },
+    "ConnectedComponentsTable": {
+      "file": "src/components/ConnectedComponentsTable.jsx",
+      "purpose": "Clusters vehicle pixels into discrete targets: Target ID, Center Range (m), Azimuth Angle (°), Area (bins), Peak SNR (dB), Confidence Score, Status.",
+      "data_testids": ["detected-vehicles-table", "vehicle-row-0", "vehicle-export-btn"]
+    },
+    "ArchitectureInspector": {
+      "file": "src/components/ArchitectureInspector.jsx",
+      "purpose": "Visual diagram and breakdown of the U-Net architecture: Encoder (DoubleConv, MaxPool), Bottleneck with Dropout, Decoder (ConvTranspose2d, Skip Connections), Dice + BCE Loss formulation.",
+      "data_testids": ["architecture-diagram-container", "encoder-stage-info", "loss-formula-card"]
+    },
+    "ResearchDocumentation": {
+      "file": "src/components/ResearchDocumentation.jsx",
+      "purpose": "Academic report and reproduction guide: CARRADA dataset details, signal preprocessing (Range FFT, Doppler FFT, Angle FFT), PyTorch training pipeline, and Colab notebook runnable script.",
+      "data_testids": ["research-doc-container", "colab-code-copy-btn", "download-notebook-btn"]
+    }
+  },
+  "image_urls": {
+    "autonomous_test_vehicle": {
+      "category": "Sensor Testbed Vehicle",
+      "url": "https://images.unsplash.com/photo-1685984351005-a971d72c2e35?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDQ2NDN8MHwxfHNlYXJjaHwyfHxhdXRvbm9tb3VzJTIwdmVoaWNsZSUyMGxpZGFyJTIwc2Vuc29yJTIwdGVzdHxlbnwwfHx8fDE3OTY4MTA3NDN8MA&ixlib=rb-4.1.0&q=85",
+      "description": "Autonomous sensor testbed vehicle equipped with roof-mounted FMCW radar and LiDAR sensor rigs for CARRADA benchmark data collection.",
+      "placement": "Header telemetry badge popover and Academic Documentation section."
+    },
+    "night_cockpit_hud": {
+      "category": "ADAS Cockpit HUD",
+      "url": "https://images.unsplash.com/photo-1562618817-253b06cf2b6e?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NTN8MHwxfHNlYXJjaHwxfHxhdXRvbW90aXZlJTIwcmFkYXIlMjBzZW5zb3IlMjBjYXIlMjBhdXRvbm9tb3VzfGVufDB8fHx8MTc5NjgxMDc0MHww&ixlib=rb-4.1.0&q=85",
+      "description": "Cockpit digital cluster displaying ADAS perception layer and autonomous navigation telemetry.",
+      "placement": "Documentation header and system overview background card."
+    }
+  },
+  "data_and_backend_architecture": {
+    "backend_framework": "FastAPI (Python) with numpy & scipy for real-time radar processing",
+    "included_sample_scenes": [
+      {
+        "id": "carrada_scene_01",
+        "name": "Highway Dual Car Chase",
+        "description": "Two passenger cars overtaking at 28m and 45m range with high radar cross section (RCS).",
+        "targets": [
+          {"range_m": 28.4, "azimuth_deg": -6.2, "rcs_db": 22.5, "velocity_ms": 24.1},
+          {"range_m": 45.1, "azimuth_deg": 12.8, "rcs_db": 19.8, "velocity_ms": 26.5}
+        ]
+      },
+      {
+        "id": "carrada_scene_02",
+        "name": "Urban Congestion & Clutter",
+        "description": "Three stopped vehicles with multi-path road guardrail reflections and multipath interference.",
+        "targets": [
+          {"range_m": 12.2, "azimuth_deg": 2.1, "rcs_db": 24.0, "velocity_ms": 0.2},
+          {"range_m": 19.8, "azimuth_deg": -18.5, "rcs_db": 18.2, "velocity_ms": 0.0},
+          {"range_m": 34.6, "azimuth_deg": 8.4, "rcs_db": 21.0, "velocity_ms": 3.1}
+        ]
+      },
+      {
+        "id": "carrada_scene_03",
+        "name": "Severe Rainstorm & Noise Attenuation",
+        "description": "Low signal-to-noise ratio scenario with high atmospheric backscatter and single distant SUV.",
+        "targets": [
+          {"range_m": 38.0, "azimuth_deg": -2.4, "rcs_db": 14.5, "velocity_ms": 18.0}
+        ]
+      },
+      {
+        "id": "carrada_scene_04",
+        "name": "Curved Ramp Multi-Target",
+        "description": "Lead vehicle curving along highway ramp with guardrail reflections and angular dispersion.",
+        "targets": [
+          {"range_m": 22.5, "azimuth_deg": 24.0, "rcs_db": 20.8, "velocity_ms": 15.2},
+          {"range_m": 41.2, "azimuth_deg": 31.5, "rcs_db": 17.1, "velocity_ms": 14.8}
+        ]
+      },
+      {
+        "id": "carrada_scene_05",
+        "name": "Emergency Braking Scenario",
+        "description": "Sudden stationary obstacle car in ego-lane with rapid deceleration signature.",
+        "targets": [
+          {"range_m": 16.0, "azimuth_deg": 0.0, "rcs_db": 26.0, "velocity_ms": -8.5}
+        ]
+      }
+    ],
+    "endpoints": [
+      {"path": "/api/radar/scenes", "method": "GET", "desc": "Returns catalog of available CARRADA scenes with metadata"},
+      {"path": "/api/radar/process", "method": "POST", "desc": "Generates 256x64 Range-Angle spectrum, ground truth mask, and executes U-Net segmentation with connected components extraction"},
+      {"path": "/api/radar/metrics", "method": "GET", "desc": "Returns benchmark test suite metrics (BCE, Dice Loss, IoU, Precision, Recall)"},
+      {"path": "/api/radar/export-colab", "method": "GET", "desc": "Returns ready-to-run Google Colab Python notebook for training U-Net on CARRADA"}
+    ]
+  },
+  "interactive_features": {
+    "spectrum_inspector": "Real-time mouse crosshair showing Range (0-50m), Azimuth (-60° to +60°), and Signal Power (dBm)",
+    "threshold_slider": "Dynamic segmentation confidence threshold tuning (0.1 to 0.9) updating IoU and vehicle bounding boxes live",
+    "noise_injection": "Slider to inject additive Gaussian and speckle noise into radar spectrum to evaluate U-Net robustness",
+    "view_toggle": "Instant toggle between Cartesian (X-Y spatial bird's eye view) and Polar (Range-Azimuth matrix)",
+    "download_artifacts": "Export detected target telemetry as JSON or CSV and export current radar spectrum frame as PNG"
+  },
+  "UNIVERSAL GUIDELINES FOR MAIN AGENT": [
+    "Build the dashboard in .jsx or .tsx using existing Tailwind 4 and Lucide-react components. Ensure all file paths and imports align with the repository structure.",
+    "Dark theme is strictly required (#070B11 obsidian void). Do not use pure white backgrounds or harsh unstyled gradients.",
+    "Every container with borders must have internal padding (p-5 to p-8) to prevent text collision.",
+    "All buttons, sliders, tabs, canvas viewports, and metric badges MUST include explicit 'data-testid' attributes in kebab-case.",
+    "Ensure the canvas renderings (DualRadarCanvas) are crisp with devicePixelRatio scaling so high-DPI displays render sharp radar spectrum heatmaps.",
+    "Provide fallback synthetic generation on frontend if backend is offline so user can seamlessly experience the radar tool immediately.",
+    "Include the full academic paper context (CARRADA dataset, 77GHz FMCW radar principles, U-Net architecture, Dice+BCE Loss, Connected Components) in the documentation tab."
+  ]
+}
