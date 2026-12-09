@@ -17,10 +17,11 @@ from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
 import numpy as np
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
 from pymongo import DESCENDING
 from starlette.concurrency import run_in_threadpool
 
+from lib import github_log
 from lib.db import db
 from models.carrada import (
     CarradaDataset,
@@ -29,6 +30,11 @@ from models.carrada import (
     CarradaFrameRef,
     CarradaInstance,
     CarradaSequence,
+    BatchEvalRequest,
+    BatchEvalResult,
+    ExperimentLogEntry,
+    FrameEval,
+    SequenceEval,
     InferenceComponent,
     InferenceRequest,
     InferenceResult,
@@ -143,7 +149,10 @@ def _instances_mask(shape: tuple[int, int], frame_annotations: dict) -> tuple[np
         all_points = np.asarray(points, dtype=int) if points else np.zeros((0, 2), dtype=int)
         box = [int(all_points[:, 0].min()), int(all_points[:, 1].min()), int(all_points[:, 0].max()), int(all_points[:, 1].max())] if len(all_points) else []
         label = instance.get("label") or instance.get("category") or instance.get("class")
-        instances.append(CarradaInstance(instance_id=str(instance_id), label=str(label) if label is not None else None, sparse_points=len(sparse), dense_points=len(dense), box=box))
+        raw_box = ra.get("box") or []
+        annotated_box = [int(raw_box[0][0]), int(raw_box[0][1]), int(raw_box[1][0]), int(raw_box[1][1])] if len(raw_box) == 2 and all(len(corner) >= 2 for corner in raw_box) else box
+        sparse_list = [[int(pt[0]), int(pt[1])] for pt in sparse if isinstance(pt, (list, tuple)) and len(pt) >= 2][:500]
+        instances.append(CarradaInstance(instance_id=str(instance_id), label=str(label) if label is not None else None, sparse_points=len(sparse), dense_points=len(dense), box=box, sparse=sparse_list, annotated_box=annotated_box))
     return mask, instances
 
 
@@ -416,6 +425,51 @@ def _metrics(prediction: np.ndarray, truth: np.ndarray, latency_ms: float) -> Ra
     )
 
 
+def _segment(model: object | None, normalized: np.ndarray, threshold: float) -> tuple[np.ndarray, np.ndarray]:
+    probability = _predict(model, normalized) if model is not None else _fallback_probability(normalized)
+    return probability, (probability >= threshold).astype(int)
+
+
+def _mean_scores(scored: list[FrameEval]) -> dict:
+    """Mean precision / recall / F1 / IoU over annotated frames (None when no frame is annotated)."""
+    def mean(key: str) -> float | None:
+        return round(float(np.mean([getattr(frame, key) for frame in scored])), 4) if scored else None
+    return {"mean_iou": mean("iou"), "mean_f1": mean("f1_score"), "mean_precision": mean("precision"), "mean_recall": mean("recall")}
+
+
+def _batch_evaluate(data: bytes, record: dict, sequences: list[str], model: object | None, threshold: float, include_masks: bool) -> tuple[list[SequenceEval], list[int]]:
+    results: list[SequenceEval] = []
+    display = [0, 0]
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        annotations = json.loads(archive.read(record["annotation_path"]).decode("utf-8")) if record.get("annotation_path") else {}
+        for name in sequences:
+            frames: list[FrameEval] = []
+            for ref in record["index"][name]:
+                array = _clean_2d(np.load(io.BytesIO(archive.read(ref["path"])), allow_pickle=False))
+                normalized, _, _ = _normalize(array)
+                probability, prediction = _segment(model, normalized, threshold)
+                frame_annotations = annotations.get(name, {}).get(ref["frame"], {}) if isinstance(annotations, dict) else {}
+                truth = _instances_mask(array.shape, frame_annotations)[0] if isinstance(frame_annotations, dict) and frame_annotations else None
+                has_truth = truth is not None and bool(truth.any())
+                metrics = _metrics(prediction, truth, 0.0) if has_truth else None
+                rows, cols = _display_shape(array.shape)
+                display = [rows, cols]
+                frames.append(FrameEval(
+                    frame=ref["frame"],
+                    has_truth=has_truth,
+                    iou=metrics.iou if metrics else None,
+                    f1_score=metrics.f1_score if metrics else None,
+                    precision=metrics.precision if metrics else None,
+                    recall=metrics.recall if metrics else None,
+                    components=len(_components(prediction, probability)),
+                    prediction_mask=_block_reduce(prediction, rows, cols, "max").astype(int).tolist() if include_masks else None,
+                ))
+            scored = [frame for frame in frames if frame.iou is not None]
+            means = _mean_scores(scored)
+            results.append(SequenceEval(name=name, evaluated_frames=len(scored), total_frames=len(frames), frames=frames, **means))
+    return results, display
+
+
 # ---------- routes ----------
 
 @router.post("/carrada/datasets", response_model=CarradaDataset)
@@ -515,7 +569,7 @@ async def list_checkpoints() -> list[ModelCheckpoint]:
 
 
 @router.post("/inference", response_model=InferenceResult)
-async def run_inference(request: InferenceRequest) -> InferenceResult:
+async def run_inference(request: InferenceRequest, background: BackgroundTasks) -> InferenceResult:
     notes: list[str] = []
     if request.dataset_id:
         if not request.sequence or not request.frame:
@@ -543,36 +597,38 @@ async def run_inference(request: InferenceRequest) -> InferenceResult:
     normalized, low, high = _normalize(array)
     notes.append(f"Min-max normalized source [{low:.3f}, {high:.3f}] at full {array.shape[0]}×{array.shape[1]} resolution")
     checkpoint_filename = None
-    started = time.perf_counter()
+    model = None
     if request.checkpoint_id:
         checkpoint = await db.radar_checkpoints.find_one({"id": request.checkpoint_id, "is_deleted": False})
         if not checkpoint:
             raise HTTPException(status_code=404, detail="Checkpoint not found")
         model = await _cached_model(checkpoint)
-        started = time.perf_counter()
-        try:
-            probability = await run_in_threadpool(_predict, model, normalized)
-        except HTTPException:
-            raise
-        except Exception as exc:
-            raise HTTPException(status_code=422, detail=f"Checkpoint failed on this frame: {str(exc)[:300]}") from exc
-        mode = "checkpoint"
         checkpoint_filename = checkpoint["original_filename"]
+    started = time.perf_counter()
+    try:
+        probability, prediction = await run_in_threadpool(_segment, model, normalized, request.threshold)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Checkpoint failed on this frame: {str(exc)[:300]}") from exc
+    mode = "checkpoint" if model is not None else "educational_fallback"
+    if model is not None:
         notes.append(f"U-Net forward pass with {checkpoint_filename} (sigmoid probabilities)")
     else:
-        probability = _fallback_probability(normalized)
-        mode = "educational_fallback"
         notes.append("EDUCATIONAL FALLBACK: no checkpoint selected, so a contrast rule stands in for the U-Net. Upload a trained .pt/.pth for real inference.")
     latency_ms = (time.perf_counter() - started) * 1000
-    prediction = (probability >= request.threshold).astype(int)
     components = _components(prediction, probability)
     notes.append(f"{len(components)} connected component(s) at threshold {request.threshold:.2f}; range/azimuth are approximate (0.2 m bins, ±90° span)")
     metrics = _metrics(prediction, truth, latency_ms) if truth is not None and truth.any() else None
     if truth is not None and not truth.any():
         notes.append("Ground truth has no vehicle pixels for this frame, so overlap metrics are not reported")
 
+    summary = {"mode": mode, "checkpoint_filename": checkpoint_filename, "source_label": source_label, "threshold": request.threshold, "mean_iou": metrics.iou if metrics else None, "mean_f1": metrics.f1_score if metrics else None, "mean_precision": metrics.precision if metrics else None, "mean_recall": metrics.recall if metrics else None, "frames_evaluated": 1 if metrics else 0}
+    experiment_id = await github_log.create_entry("inference", summary, request.log)
+    background.add_task(github_log.commit_entry, experiment_id, {**summary, "kind": "inference", "source_shape": list(array.shape), "metrics": metrics.model_dump() if metrics else None, "components": [c.model_dump() for c in components], "latency_ms": round(latency_ms, 1), "dataset_id": request.dataset_id, "sequence": request.sequence, "frame": request.frame, "radar_file_id": request.radar_file_id})
     rows, cols = _display_shape(array.shape)
     return InferenceResult(
+        experiment_id=experiment_id,
         mode=mode,
         source_label=source_label,
         checkpoint_filename=checkpoint_filename,
@@ -588,3 +644,46 @@ async def run_inference(request: InferenceRequest) -> InferenceResult:
         latency_ms=round(latency_ms, 1),
         notes=notes,
     )
+
+
+@router.post("/batch-eval", response_model=BatchEvalResult)
+async def batch_eval(request: BatchEvalRequest, background: BackgroundTasks) -> BatchEvalResult:
+    record = await _dataset_record(request.dataset_id)
+    if not record.get("annotation_path"):
+        raise HTTPException(status_code=422, detail="This archive has no annotations_frame_oriented.json, so IoU/F1 cannot be computed")
+    sequences = [request.sequence] if request.sequence else list(record["index"].keys())
+    if request.sequence and request.sequence not in record["index"]:
+        raise HTTPException(status_code=404, detail="Sequence not found in dataset")
+    if sum(len(record["index"][name]) for name in sequences) > 400:
+        raise HTTPException(status_code=413, detail="Batch evaluation is limited to 400 frames per run; pick one sequence")
+    model, checkpoint_filename = None, None
+    if request.checkpoint_id:
+        checkpoint = await db.radar_checkpoints.find_one({"id": request.checkpoint_id, "is_deleted": False})
+        if not checkpoint:
+            raise HTTPException(status_code=404, detail="Checkpoint not found")
+        model = await _cached_model(checkpoint)
+        checkpoint_filename = checkpoint["original_filename"]
+    data = await _dataset_bytes(record)
+    started = time.perf_counter()
+    try:
+        results, display = await run_in_threadpool(_batch_evaluate, data, record, sequences, model, request.threshold, request.include_masks)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Batch evaluation failed: {str(exc)[:300]}") from exc
+    latency_ms = (time.perf_counter() - started) * 1000
+    scored = [frame for seq in results for frame in seq.frames if frame.iou is not None]
+    overall = _mean_scores(scored)
+    overall_iou, overall_f1 = overall["mean_iou"], overall["mean_f1"]
+    mode = "checkpoint" if model is not None else "educational_fallback"
+    source_label = f"{record['original_filename']} / {request.sequence or 'all sequences'}"
+    summary = {"mode": mode, "checkpoint_filename": checkpoint_filename, "source_label": source_label, "threshold": request.threshold, "frames_evaluated": len(scored), **overall}
+    experiment_id = await github_log.create_entry("batch", summary, request.log)
+    background.add_task(github_log.commit_entry, experiment_id, {**summary, "kind": "batch", "dataset_id": request.dataset_id, "latency_ms": round(latency_ms, 1), "sequences": [seq.model_dump(exclude={"frames": {"__all__": {"prediction_mask"}}}) for seq in results]})
+    return BatchEvalResult(dataset_id=request.dataset_id, mode=mode, checkpoint_filename=checkpoint_filename, threshold=request.threshold, display_shape=display, sequences=results, overall_mean_iou=overall_iou, overall_mean_f1=overall_f1, overall_mean_precision=overall["mean_precision"], overall_mean_recall=overall["mean_recall"], latency_ms=round(latency_ms, 1), experiment_id=experiment_id)
+
+
+@router.get("/experiments", response_model=list[ExperimentLogEntry])
+async def list_experiments() -> list[ExperimentLogEntry]:
+    records = await db.experiment_logs.find({}).sort("created_at", DESCENDING).to_list(50)
+    return [ExperimentLogEntry(**{key: value for key, value in record.items() if key != "_id"}) for record in records]

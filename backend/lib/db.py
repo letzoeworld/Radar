@@ -31,6 +31,10 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("id", ASCENDING)], name="id_unique", unique=True),
         IndexModel([("is_deleted", ASCENDING), ("created_at", DESCENDING)], name="active_created"),
     ],
+    "experiment_logs": [
+        IndexModel([("id", ASCENDING)], name="id_unique", unique=True),
+        IndexModel([("created_at", DESCENDING)], name="created_desc"),
+    ],
 }
 
 

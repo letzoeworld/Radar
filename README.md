@@ -41,12 +41,32 @@ The complete official CARRADA archive is approximately 23 GB compressed, so the 
    For example: `cd /path/to && zip -r carrada_subset.zip Carrada/annotations_frame_oriented.json Carrada/2019-09-16-12-52-12/range_angle_numpy`
 3. Open **CARRADA browser**, upload the zip, then pick a sequence and step through frames. Use prev/next, the slider, or the frame chips; green chips mark annotated frames. Each frame shows its Range–Angle matrix and its dense annotation mask. The mask is built from annotated points dilated by under 3 bins, the same rule as the official `AnnotationGenerator`.
 
+## How each stage of the abstract is implemented
+
+| Stage | Where |
+|---|---|
+| Radar data preprocessing | `backend/routers/carrada.py` `_clean_2d`, `_normalize` · notebook §1 `normalize()` |
+| Ground-truth annotation extraction | `_instances_mask` (official dense-mask rule) · notebook §1 `dense_mask()` |
+| Model training (Python, PyTorch, Google Colab) | `training/radar_unet_carrada.ipynb` (Colab) / `training/radar_unet_carrada.py` · `train()` with a sequence-level train/validation split |
+| BCE + Dice loss for class imbalance | `backend/lib/radar_unet.py` `dice_bce_loss` |
+| Vehicle-region segmentation | `_predict`, `_segment` · notebook §3 `segment()` |
+| Precision, recall, F1-score, IoU | `_metrics`, `_mean_scores` (batch evaluation, Metrics tab) · notebook §3 `evaluate()` |
+| Localization | `_components` (8-connected) · notebook §4 `localize()` |
+
+Training check: `python training/radar_unet_carrada.py --root <Carrada> --epochs 40 --base 8 --val-sequences <seq>`, run on the synthetic fixture, scored P 0.992 / R 0.874 / F1 0.929 / IoU 0.867 on the held-out sequence. The app reports identical numbers for that checkpoint.
+
 ## Real U-Net inference with your checkpoint
 
-No trained CARRADA checkpoint is shipped. Train one with the downloadable Colab script (**Colab & documentation → Download**). That script contains the exact `RadarUNet` the app loads, the CARRADA dataset loader, and a BCE + Dice training loop, and it saves `radar_unet_carrada.pt`.
+No trained CARRADA checkpoint is shipped. Train one with the Colab notebook (`training/radar_unet_carrada.ipynb`, or **Colab & documentation → Colab notebook**). It contains the exact `RadarUNet` the app loads, the CARRADA loader, BCE + Dice training, held-out evaluation and localization, and it saves `radar_unet_carrada.pt`.
 
 Upload that file, or any TorchScript model mapping `(N,1,H,W) → (N,1,H,W)`, in the **U-Net checkpoint** panel. The app validates it on upload. When you run a frame, it normalizes the frame, runs the forward pass and sigmoid, thresholds the mask, extracts connected components, and reports IoU / F1 / precision / recall / Dice against the annotation.
 
 With no checkpoint selected, a clearly labelled **educational fallback** (a contrast rule) runs instead.
 
 `tests/fixtures/make_carrada_fixtures.py` builds a synthetic zip in the official layout and a small checkpoint trained on synthetic blobs. Use them to try the flow end to end; they are not real CARRADA data.
+## Batch evaluation, overlays, playback and the experiment log
+
+- **Overlays:** toggle the dense mask, sparse points, annotation boxes and the predicted mask on each CARRADA frame.
+- **Batch evaluation:** run the selected checkpoint over a whole sequence, or all sequences. You get mean IoU and F1 per sequence (averaged over annotated frames), plus a per-frame IoU bar chart; click a bar to jump to that frame.
+- **Playback:** play a sequence like a radar video at 1–8 fps with the predicted mask overlaid.
+- **Experiment log:** every inference and batch run is committed automatically as JSON to `experiments/` in the GitHub repo set by `GITHUB_REPO`. The log in the app links each commit and compares checkpoints by their best mean IoU / F1.

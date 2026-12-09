@@ -56,14 +56,20 @@ class RadarProcessResponse(BaseModel):
     preprocessing: list[str]
 
 
-class BenchmarkMetrics(BaseModel):
-    bce_loss: float
-    dice_loss: float
-    iou: float
-    precision: float
-    recall: float
-    f1_score: float
-    dataset_note: str
+class EvaluationSummary(BaseModel):
+    """Latest real batch evaluation (pixel-level, averaged over annotated frames), or available=False."""
+    available: bool
+    precision: float | None = None
+    recall: float | None = None
+    f1_score: float | None = None
+    iou: float | None = None
+    frames_evaluated: int = 0
+    mode: str | None = None
+    checkpoint_filename: str | None = None
+    source_label: str | None = None
+    threshold: float | None = None
+    commit_url: str | None = None
+    created_at: str | None = None
 
 
 class ColabExport(BaseModel):

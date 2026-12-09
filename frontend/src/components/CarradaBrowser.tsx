@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, ExternalLink, FolderArchive, LoaderCircle, ScanLine } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, FolderArchive, LoaderCircle, Pause, Play, ScanLine } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -8,8 +8,14 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { apiGet, apiPost, apiPostForm } from "@/lib/api";
 import RadarCanvas from "@/components/RadarCanvas";
 import InferenceResultView from "@/components/InferenceResultView";
+import BatchEvalPanel from "@/components/BatchEvalPanel";
+import ExperimentLog from "@/components/ExperimentLog";
 import { errorText, formatBytes } from "@/lib/radarTypes";
-import type { CarradaDataset, CarradaDatasetSummary, CarradaFrame, InferenceResult } from "@/lib/radarTypes";
+import type { BatchEvalResult, CarradaDataset, CarradaDatasetSummary, CarradaFrame, InferenceResult } from "@/lib/radarTypes";
+
+type OverlayKey = "dense" | "sparse" | "boxes" | "prediction";
+const OVERLAY_LABELS: Record<OverlayKey, string> = { dense: "Dense mask", sparse: "Sparse points", boxes: "Boxes", prediction: "Predicted mask" };
+const FPS_OPTIONS = [1, 2, 4, 8];
 
 const BIN_LABELS: [string, string, string] = ["angle bin 0", "range ↓ · angle →", "max bin"];
 
@@ -21,6 +27,10 @@ export default function CarradaBrowser({ checkpointId }: { checkpointId: string 
   const [threshold, setThreshold] = useState(0.5);
   const [result, setResult] = useState<InferenceResult | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [overlays, setOverlays] = useState<Record<OverlayKey, boolean>>({ dense: true, sparse: true, boxes: true, prediction: true });
+  const [playing, setPlaying] = useState(false);
+  const [fps, setFps] = useState(2);
+  const [batchResult, setBatchResult] = useState<BatchEvalResult | null>(null);
 
   const datasetsQuery = useQuery({ queryKey: ["carrada-datasets"], queryFn: () => apiGet<CarradaDatasetSummary[]>("/radar/carrada/datasets"), retry: false });
   const datasets = datasetsQuery.data ?? [];
@@ -36,6 +46,7 @@ export default function CarradaBrowser({ checkpointId }: { checkpointId: string 
     queryFn: () => apiGet<CarradaFrame>(`/radar/carrada/datasets/${activeDatasetId}/frames/${encodeURIComponent(sequence?.name ?? "")}/${encodeURIComponent(frameRef?.frame ?? "")}`),
     enabled: Boolean(activeDatasetId && sequence && frameRef),
     retry: false,
+    placeholderData: keepPreviousData,
   });
   const frame = frameQuery.data ?? null;
 
@@ -61,8 +72,19 @@ export default function CarradaBrowser({ checkpointId }: { checkpointId: string 
 
   const inferenceMutation = useMutation({
     mutationFn: () => apiPost<InferenceResult>("/radar/inference", { dataset_id: activeDatasetId, sequence: sequence?.name, frame: frameRef?.frame, checkpoint_id: checkpointId, threshold }),
-    onSuccess: (data) => { setResult(data); setErrorMessage(null); },
+    onSuccess: (data) => { setResult(data); setErrorMessage(null); queryClient.invalidateQueries({ queryKey: ["experiments"] }); },
     onError: (error) => setErrorMessage(errorText(error, "Inference failed")),
+  });
+
+  const batchMutation = useMutation({
+    mutationFn: (sequenceToRun: string | null) => apiPost<BatchEvalResult>("/radar/batch-eval", { dataset_id: activeDatasetId, sequence: sequenceToRun, checkpoint_id: checkpointId, threshold }),
+    onSuccess: (data) => {
+      setBatchResult(data);
+      setErrorMessage(null);
+      queryClient.invalidateQueries({ queryKey: ["experiments"] });
+      toast.success("Batch evaluation complete", { description: `mean IoU ${data.overall_mean_iou?.toFixed(3) ?? "—"} · mean F1 ${data.overall_mean_f1?.toFixed(3) ?? "—"}` });
+    },
+    onError: (error) => setErrorMessage(errorText(error, "Batch evaluation failed")),
   });
 
   const chooseZip = (file: File | undefined) => {
@@ -73,8 +95,46 @@ export default function CarradaBrowser({ checkpointId }: { checkpointId: string 
   };
 
   const frameCount = sequence?.frames.length ?? 0;
+
+  // Batch results are tied to the dataset + checkpoint + threshold they were computed with.
+  useEffect(() => { setBatchResult(null); }, [activeDatasetId, checkpointId, threshold]);
+  useEffect(() => {
+    if (!playing || frameCount < 2) return;
+    const timer = window.setInterval(() => setFrameIndex((index) => (index + 1) % frameCount), 1000 / fps);
+    return () => window.clearInterval(timer);
+  }, [playing, fps, frameCount]);
+  useEffect(() => { setPlaying(false); }, [activeDatasetId, sequence?.name]);
+  useEffect(() => {
+    // Prefetch the next frame so playback does not stall on network round trips.
+    const next = sequence?.frames[(frameIndex + 1) % Math.max(frameCount, 1)];
+    if (!activeDatasetId || !sequence || !next) return;
+    void queryClient.prefetchQuery({ queryKey: ["carrada-frame", activeDatasetId, sequence.name, next.frame], queryFn: () => apiGet<CarradaFrame>(`/radar/carrada/datasets/${activeDatasetId}/frames/${encodeURIComponent(sequence.name)}/${encodeURIComponent(next.frame)}`) });
+  }, [activeDatasetId, frameCount, frameIndex, queryClient, sequence]);
+
+  const sequenceEval = batchResult?.sequences.find((item) => item.name === sequence?.name) ?? null;
+  const frameEval = sequenceEval?.frames.find((item) => item.frame === frame?.frame) ?? null;
+  const predictionMask = frameEval?.prediction_mask ?? null;
+  const togglePlayback = () => {
+    if (!playing && overlays.prediction && !sequenceEval && dataset?.has_annotations && sequence) batchMutation.mutate(sequence.name);
+    setPlaying((value) => !value);
+  };
+  const pickFrame = (sequenceToShow: string, frameToShow: string) => {
+    const target = dataset?.sequences.find((item) => item.name === sequenceToShow);
+    const index = target?.frames.findIndex((item) => item.frame === frameToShow) ?? -1;
+    if (!target || index < 0) return;
+    setPlaying(false);
+    setSequenceName(target.name);
+    setFrameIndex(index);
+  };
   const goToFrame = (index: number) => setFrameIndex(Math.max(0, Math.min(frameCount - 1, index)));
-  const instanceBoxes = useMemo(() => frame?.instances.filter((item) => item.box.length === 4).map((item) => item.box) ?? [], [frame]);
+  const instanceBoxes = useMemo(() => frame?.instances.map((item) => (item.annotated_box.length === 4 ? item.annotated_box : item.box)).filter((box) => box.length === 4) ?? [], [frame]);
+  const sparsePoints = useMemo(() => frame?.instances.flatMap((item) => item.sparse) ?? [], [frame]);
+  const spectrumOverlays = useMemo(() => {
+    const layers: { mask: number[][]; color: string }[] = [];
+    if (overlays.dense && frame) layers.push({ mask: frame.mask, color: "rgba(129,140,248,0.45)" });
+    if (overlays.prediction && predictionMask) layers.push({ mask: predictionMask, color: "rgba(16,185,129,0.55)" });
+    return layers;
+  }, [frame, overlays.dense, overlays.prediction, predictionMask]);
 
   return <section className="space-y-6" data-testid="carrada-browser">
     <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
@@ -114,7 +174,11 @@ export default function CarradaBrowser({ checkpointId }: { checkpointId: string 
               <div className="text-center"><div className="font-mono text-sm text-slate-100" data-testid="carrada-current-frame">frame {frameRef.frame}</div><div className="text-[10px] text-slate-500" data-testid="carrada-frame-position">{frameIndex + 1} / {frameCount} · {frameRef.instance_count} instance(s)</div></div>
               <Button variant="outline" size="icon-sm" onClick={() => goToFrame(frameIndex + 1)} disabled={frameIndex >= frameCount - 1} className="border-slate-700" data-testid="carrada-next-frame-button" aria-label="Next frame"><ChevronRight size={14} /></Button>
             </div>
-            {frameCount > 1 && <input type="range" min={0} max={frameCount - 1} value={frameIndex} onChange={(event) => goToFrame(Number(event.target.value))} className="h-1.5 w-full cursor-pointer accent-cyan-300" data-testid="carrada-frame-slider" />}
+            {frameCount > 1 && <input type="range" min={0} max={frameCount - 1} value={frameIndex} onChange={(event) => { setPlaying(false); goToFrame(Number(event.target.value)); }} className="h-1.5 w-full cursor-pointer accent-cyan-300" data-testid="carrada-frame-slider" />}
+            {frameCount > 1 && <div className="flex items-center gap-2" data-testid="carrada-playback-controls">
+              <Button size="sm" onClick={togglePlayback} className={playing ? "bg-amber-300 text-[#140d02] hover:bg-amber-200" : "bg-cyan-300 text-[#061018] hover:bg-cyan-200"} data-testid="carrada-play-button">{playing ? <Pause size={14} /> : <Play size={14} />} {playing ? "Pause" : "Play sequence"}</Button>
+              <div className="flex rounded-md border border-slate-700 p-0.5" data-testid="carrada-fps-selector">{FPS_OPTIONS.map((option) => <button key={option} type="button" onClick={() => setFps(option)} className={`rounded px-2 py-1 font-mono text-[10px] transition-colors ${fps === option ? "bg-slate-700 text-cyan-200" : "text-slate-500 hover:text-slate-300"}`} data-testid={`carrada-fps-${option}`}>{option} fps</button>)}</div>
+            </div>}
             <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto" data-testid="carrada-frame-chips">{sequence.frames.map((item, index) => <button key={item.frame} type="button" onClick={() => goToFrame(index)} className={`rounded px-2 py-1 font-mono text-[10px] transition-colors ${index === frameIndex ? "bg-cyan-300 text-[#061018]" : item.instance_count ? "bg-slate-800 text-emerald-300 hover:bg-slate-700" : "bg-slate-900 text-slate-500 hover:bg-slate-800"}`} data-testid={`carrada-frame-chip-${item.frame}`}>{item.frame}</button>)}</div>
           </div>}
           {!dataset && !datasetQuery.isLoading && <div className="rounded-lg border border-dashed border-slate-700 bg-[#08111e] p-4 text-center text-xs text-slate-600" data-testid="carrada-empty-state">No archive indexed yet.</div>}
@@ -132,7 +196,13 @@ export default function CarradaBrowser({ checkpointId }: { checkpointId: string 
         <CardContent className="px-5 pb-5">
           {frameQuery.isFetching && !frame ? <div className="flex aspect-[2/1] items-center justify-center rounded-xl border border-slate-800 bg-[#08111e] text-xs text-slate-500" data-testid="carrada-frame-loading"><LoaderCircle size={16} className="mr-2 animate-spin" /> Loading frame…</div>
             : frame ? <div className="grid gap-4 md:grid-cols-2" data-testid="carrada-frame-preview">
-              <div><div className="mb-2 text-[10px] font-mono uppercase tracking-widest text-slate-500">Range–Angle matrix</div><RadarCanvas matrix={frame.range_angle} mode="spectrum" square labels={BIN_LABELS} footer="normalized power" binBoxes={instanceBoxes} sourceShape={frame.source_shape} testId="carrada-frame-spectrum-plot" /></div>
+              <div className="flex flex-wrap items-center gap-2 md:col-span-2" data-testid="carrada-overlay-toggles">
+                <span className="text-[10px] font-mono uppercase tracking-widest text-slate-500">Overlays</span>
+                {(Object.keys(OVERLAY_LABELS) as OverlayKey[]).map((key) => <button key={key} type="button" onClick={() => setOverlays((current) => ({ ...current, [key]: !current[key] }))} className={`rounded-md border px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider transition-colors ${overlays[key] ? key === "prediction" ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-200" : key === "sparse" ? "border-yellow-300/40 bg-yellow-300/10 text-yellow-200" : key === "boxes" ? "border-cyan-400/40 bg-cyan-400/10 text-cyan-200" : "border-violet-400/40 bg-violet-400/10 text-violet-200" : "border-slate-700 text-slate-500"}`} data-testid={`carrada-overlay-${key}-toggle`} aria-pressed={overlays[key]}>{OVERLAY_LABELS[key]}</button>)}
+                {overlays.prediction && !predictionMask && <span className="text-[10px] text-slate-600" data-testid="carrada-prediction-overlay-hint">{batchMutation.isPending ? "computing predictions…" : "run batch evaluation or Play to see predictions"}</span>}
+                {frameEval?.iou !== undefined && frameEval?.iou !== null && <span className="font-mono text-[10px] text-emerald-300" data-testid="carrada-frame-eval-iou">frame IoU {frameEval.iou.toFixed(3)}</span>}
+              </div>
+              <div><div className="mb-2 text-[10px] font-mono uppercase tracking-widest text-slate-500">Range–Angle matrix + overlays</div><RadarCanvas matrix={frame.range_angle} mode="spectrum" square labels={BIN_LABELS} footer="normalized power" overlays={spectrumOverlays} points={overlays.sparse ? sparsePoints : []} binBoxes={overlays.boxes ? instanceBoxes : []} showBoxes={overlays.boxes} sourceShape={frame.source_shape} boxColor="#00f0ff" testId="carrada-frame-spectrum-plot" /></div>
               <div><div className="mb-2 text-[10px] font-mono uppercase tracking-widest text-slate-500">Dense annotation mask</div><RadarCanvas matrix={frame.mask} mode="truth" square labels={BIN_LABELS} footer={`${frame.instances.length} instance(s)`} showBoxes={false} testId="carrada-frame-mask-plot" /></div>
               {frame.instances.length > 0 && <div className="flex flex-wrap gap-2 md:col-span-2" data-testid="carrada-instance-list">{frame.instances.map((item) => <Badge key={item.instance_id} variant="outline" className="border-violet-400/30 font-mono text-[10px] text-violet-200" data-testid={`carrada-instance-${item.instance_id}`}>#{item.instance_id}{item.label ? ` · ${item.label}` : ""} · {item.dense_points} dense / {item.sparse_points} sparse</Badge>)}</div>}
             </div>
@@ -142,5 +212,8 @@ export default function CarradaBrowser({ checkpointId }: { checkpointId: string 
     </div>
 
     {result && <InferenceResultView result={result} testPrefix="carrada" />}
+
+    <BatchEvalPanel result={batchResult} running={batchMutation.isPending} canRun={Boolean(dataset?.has_annotations)} currentSequence={sequence?.name ?? null} currentFrame={frame?.frame ?? null} onRunSequence={() => sequence && batchMutation.mutate(sequence.name)} onRunAll={() => batchMutation.mutate(null)} onPickFrame={pickFrame} />
+    <ExperimentLog />
   </section>;
 }

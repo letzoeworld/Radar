@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from lib.db import db
 from models.radar import (
-    BenchmarkMetrics,
+    EvaluationSummary,
     ColabExport,
     DetectedVehicle,
     RadarImportFile,
@@ -27,7 +27,7 @@ from models.radar import (
     RadarScene,
     RadarTarget,
 )
-from lib.colab_training import COLAB_TRAINING
+from lib.colab_notebook import NOTEBOOK_NAME, SCRIPT_NAME, build_notebook, build_script
 from storage import APP_NAME, StorageError, get_object, put_object
 
 router = APIRouter(prefix="/radar", tags=["radar"])
@@ -425,21 +425,33 @@ async def process_scene(request: RadarProcessRequest) -> RadarProcessResponse:
     return _build_frame(_scene(request.scene_id), request.noise_level, request.threshold)
 
 
-@router.get("/metrics", response_model=BenchmarkMetrics)
-async def benchmark_metrics() -> BenchmarkMetrics:
-    return BenchmarkMetrics(
-        bce_loss=0.184,
-        dice_loss=0.118,
-        iou=0.812,
-        precision=0.879,
-        recall=0.842,
-        f1_score=0.860,
-        dataset_note="Illustrative benchmark values from the bundled synthetic CARRADA-style sample.",
+@router.get("/metrics", response_model=EvaluationSummary)
+async def latest_evaluation() -> EvaluationSummary:
+    """Latest real batch evaluation from the experiment log; no hard-coded benchmark numbers."""
+    record = await db.experiment_logs.find_one({"kind": "batch", "mean_iou": {"$ne": None}}, sort=[("created_at", -1)])
+    if not record:
+        return EvaluationSummary(available=False)
+    return EvaluationSummary(
+        available=True,
+        precision=record.get("mean_precision"),
+        recall=record.get("mean_recall"),
+        f1_score=record.get("mean_f1"),
+        iou=record.get("mean_iou"),
+        frames_evaluated=record.get("frames_evaluated", 0),
+        mode=record.get("mode"),
+        checkpoint_filename=record.get("checkpoint_filename"),
+        source_label=record.get("source_label"),
+        threshold=record.get("threshold"),
+        commit_url=record.get("commit_url"),
+        created_at=record.get("created_at"),
     )
 
 
 @router.get("/export-colab", response_model=ColabExport)
 async def export_colab() -> ColabExport:
-    architecture = (Path(__file__).parent.parent / "lib" / "radar_unet.py").read_text()
-    content = architecture + COLAB_TRAINING
-    return ColabExport(filename="radar_unet_colab_baseline.py", content=content)
+    return ColabExport(filename=SCRIPT_NAME, content=build_script())
+
+
+@router.get("/export-notebook", response_model=ColabExport)
+async def export_notebook() -> ColabExport:
+    return ColabExport(filename=NOTEBOOK_NAME, content=json.dumps(build_notebook(), indent=1))

@@ -40,6 +40,8 @@ export interface CarradaInstance {
   sparse_points: number;
   dense_points: number;
   box: number[];
+  sparse: number[][];
+  annotated_box: number[];
 }
 
 export interface CarradaFrame {
@@ -74,6 +76,7 @@ export interface InferenceRequest {
   annotation_file_id?: string | null;
   checkpoint_id?: string | null;
   threshold: number;
+  log?: boolean;
 }
 
 export interface InferenceComponent {
@@ -102,6 +105,63 @@ export interface InferenceResult {
   threshold: number;
   latency_ms: number;
   notes: string[];
+  experiment_id: string | null;
+}
+
+export interface FrameEval {
+  frame: string;
+  has_truth: boolean;
+  iou: number | null;
+  f1_score: number | null;
+  precision: number | null;
+  recall: number | null;
+  components: number;
+  prediction_mask: number[][] | null;
+}
+
+export interface SequenceEval {
+  name: string;
+  evaluated_frames: number;
+  total_frames: number;
+  mean_iou: number | null;
+  mean_f1: number | null;
+  mean_precision: number | null;
+  mean_recall: number | null;
+  frames: FrameEval[];
+}
+
+export interface BatchEvalResult {
+  dataset_id: string;
+  mode: "checkpoint" | "educational_fallback";
+  checkpoint_filename: string | null;
+  threshold: number;
+  display_shape: number[];
+  sequences: SequenceEval[];
+  overall_mean_iou: number | null;
+  overall_mean_f1: number | null;
+  overall_mean_precision: number | null;
+  overall_mean_recall: number | null;
+  latency_ms: number;
+  experiment_id: string | null;
+}
+
+export interface ExperimentLogEntry {
+  id: string;
+  kind: "inference" | "batch";
+  status: "pending" | "committed" | "failed" | "disabled";
+  mode: string;
+  checkpoint_filename: string | null;
+  source_label: string;
+  threshold: number;
+  mean_iou: number | null;
+  mean_f1: number | null;
+  mean_precision: number | null;
+  mean_recall: number | null;
+  frames_evaluated: number;
+  repo_path: string | null;
+  commit_url: string | null;
+  error: string | null;
+  created_at: string;
 }
 
 export function errorText(error: unknown, fallback: string): string {
@@ -113,4 +173,20 @@ export function errorText(error: unknown, fallback: string): string {
 
 export function formatBytes(bytes: number): string {
   return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+// Mirror of backend/models/radar.py EvaluationSummary (GET /api/radar/metrics).
+export interface EvaluationSummary {
+  available: boolean;
+  precision: number | null;
+  recall: number | null;
+  f1_score: number | null;
+  iou: number | null;
+  frames_evaluated: number;
+  mode: string | null;
+  checkpoint_filename: string | null;
+  source_label: string | null;
+  threshold: number | null;
+  commit_url: string | null;
+  created_at: string | null;
 }
