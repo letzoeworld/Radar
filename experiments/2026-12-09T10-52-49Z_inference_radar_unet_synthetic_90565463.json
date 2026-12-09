@@ -1,0 +1,60 @@
+{
+  "experiment_id": "90565463-d5f1-4d69-a8d5-bb83ccdf0362",
+  "mode": "checkpoint",
+  "checkpoint_filename": "radar_unet_synthetic.pt",
+  "source_label": "2019-09-16-12-52-12 / frame 000100",
+  "threshold": 0.5,
+  "mean_iou": 0.6364,
+  "mean_f1": 0.7778,
+  "frames_evaluated": 1,
+  "kind": "inference",
+  "source_shape": [
+    256,
+    256
+  ],
+  "metrics": {
+    "iou": 0.6364,
+    "f1_score": 0.7778,
+    "precision": 1.0,
+    "recall": 0.6364,
+    "dice_loss": 0.2222,
+    "latency_ms": 22.6
+  },
+  "components": [
+    {
+      "id": 1,
+      "center_range_bin": 60,
+      "center_angle_bin": 90,
+      "approx_range_m": 12.0,
+      "approx_azimuth_deg": -26.5,
+      "area_bins": 63,
+      "mean_confidence": 0.992,
+      "box": [
+        57,
+        86,
+        63,
+        94
+      ]
+    },
+    {
+      "id": 2,
+      "center_range_bin": 170,
+      "center_angle_bin": 170,
+      "approx_range_m": 34.0,
+      "approx_azimuth_deg": 30.0,
+      "area_bins": 63,
+      "mean_confidence": 0.996,
+      "box": [
+        167,
+        166,
+        173,
+        174
+      ]
+    }
+  ],
+  "latency_ms": 22.6,
+  "dataset_id": "20913822-4124-4845-8fd8-032cd59fd5be",
+  "sequence": "2019-09-16-12-52-12",
+  "frame": "000100",
+  "radar_file_id": null
+}
